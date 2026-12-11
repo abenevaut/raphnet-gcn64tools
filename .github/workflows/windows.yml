@@ -22,8 +22,10 @@ jobs:
       with:
         distribution: Debian-12
         use-cache: false
-        # flex provides libfl.so.2, needed by the MXE windres host tool
-        additional-packages: make ca-certificates flex libfl2
+        # flex provides libfl.so.2, needed by the MXE windres host tool.
+        # libglib2.0-dev-bin provides glib-compile-resources, which the build
+        # runs on the host to generate resources.c from resources.xml.
+        additional-packages: make ca-certificates flex libfl2 libglib2.0-dev-bin
 
     - name: Install MXE cross toolchain (i686-w64-mingw32.static)
       shell: pwsh
