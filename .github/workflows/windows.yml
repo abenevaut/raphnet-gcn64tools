@@ -22,7 +22,8 @@ jobs:
       with:
         distribution: Debian-12
         use-cache: false
-        additional-packages: make ca-certificates
+        # flex provides libfl.so.2, needed by the MXE windres host tool
+        additional-packages: make ca-certificates flex libfl2
 
     - name: Install MXE cross toolchain (i686-w64-mingw32.static)
       shell: pwsh
