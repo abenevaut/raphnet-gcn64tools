@@ -1,0 +1,73 @@
+name: Windows build (MXE cross-compile in WSL Debian)
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+jobs:
+  build-windows-mxe:
+
+    runs-on: windows-latest
+
+    steps:
+    - uses: actions/checkout@v4
+
+    # The build happens inside a Debian 12 WSL distribution where the MXE
+    # cross toolchain is installed; the resulting Windows executables are
+    # then copied back and tested on the Windows side.
+    - name: Set up WSL Debian 12
+      uses: Vampire/setup-wsl@v7.2.0
+      with:
+        distribution: Debian-12
+        use-cache: false
+        # flex provides libfl.so.2, needed by the MXE windres host tool.
+        # libglib2.0-dev-bin provides glib-compile-resources, which the build
+        # runs on the host to generate resources.c from resources.xml.
+        additional-packages: make ca-certificates flex libfl2 libglib2.0-dev-bin
+
+    - name: Install MXE cross toolchain (i686-w64-mingw32.static)
+      shell: pwsh
+      run: |
+        # MXE APT repository with prebuilt cross toolchain packages.
+        # The buster suite is the newest Debian suite published by MXE;
+        # the packages install and run fine on later Debian releases.
+        wsl -d Debian-12 bash -c 'echo "deb [trusted=yes] https://pkg.mxe.cc/repos/apt buster main" > /etc/apt/sources.list.d/mxe.list && apt-get update'
+        wsl -d Debian-12 bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mxe-i686-w64-mingw32.static-gcc mxe-i686-w64-mingw32.static-zlib mxe-i686-w64-mingw32.static-gtk3'
+        wsl -d Debian-12 bash -c 'export PATH="$PATH:/usr/lib/mxe/usr/bin" && i686-w64-mingw32.static-gcc --version'
+
+    - name: Build with MXE
+      shell: pwsh
+      run: |
+        # wsl.exe starts in the Windows working directory translated to
+        # the WSL mount point, so the checkout can be copied from there.
+        wsl -d Debian-12 bash -c 'rm -rf ~/gcn64tools && cp -r "$(pwd)" ~/gcn64tools && cd ~/gcn64tools/src && export PATH="$PATH:/usr/lib/mxe/usr/bin" && make -f Makefile.mxe clean; make -f Makefile.mxe all -j2'
+
+    - name: Copy executables to the Windows side
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\windows-binaries" | Out-Null
+        # wsl.exe starts bash in the Windows working directory translated to
+        # the WSL mount point, so no path handling is needed here.
+        wsl -d Debian-12 bash -c 'cp ~/gcn64tools/src/*.exe "$(pwd)/windows-binaries/"'
+        Get-ChildItem "$env:GITHUB_WORKSPACE\windows-binaries"
+
+    - name: Smoke test the executables on Windows
+      shell: pwsh
+      working-directory: ${{ github.workspace }}\windows-binaries
+      run: |
+        .\gcn64ctl.exe --help
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        .\mempak_format.exe -f mpk -b 1 test1.mpk
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        .\mempak_format.exe -f mpk -b 62 test62.mpk
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+        .\mempak_ls.exe test62.mpk | Select-String "Banks: 62"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+
+    - name: Upload binaries
+      uses: actions/upload-artifact@v4
+      with:
+        name: windows-binaries
+        path: windows-binaries/*.exe

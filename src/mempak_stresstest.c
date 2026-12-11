@@ -47,6 +47,14 @@ static int fill_pak_pseudoRandom(rnt_hdl_t hdl, unsigned char channel, uiio *u, 
 	u->max_progress = total_size - 32;
 	u->progressStart(u);
 
+	/* Ensure bank 0 is selected before starting (pak resets to bank 0 on
+	 * reconnect, but be explicit for multi-bank paks) */
+	if (n_banks > 1) {
+		uint8_t bankbuf[32];
+		memset(bankbuf, 0, sizeof(bankbuf));
+		gcn64lib_mempak_writeBlock(hdl, channel, 0x8000, bankbuf);
+	}
+
 	for (block = 0; block < total_size; block += 32)
 	{
 		unsigned int current_bank = block / MEMPAK_BANK_SIZE;
@@ -96,6 +104,14 @@ static int verify_pak_pseudoRandom(rnt_hdl_t hdl, unsigned char channel, uiio *u
 	u->cur_progress = 0;
 	u->max_progress = total_size - 32;
 	u->progressStart(u);
+
+	/* After a physical disconnect/reconnect (tests 7 & 8), the pak resets to
+	 * bank 0. Force explicit bank 0 selection before iterating. */
+	if (n_banks > 1) {
+		uint8_t bankbuf[32];
+		memset(bankbuf, 0, sizeof(bankbuf));
+		gcn64lib_mempak_writeBlock(hdl, channel, 0x8000, bankbuf);
+	}
 
 	for (block = 0; block < total_size; block += 32)
 	{
@@ -152,6 +168,13 @@ static int fill_pak(rnt_hdl_t hdl, unsigned char channel, uiio *u, uint8_t v, un
 	u->max_progress = total_size - 32;
 	u->progressStart(u);
 
+	/* Ensure bank 0 is active before starting */
+	if (n_banks > 1) {
+		uint8_t bankbuf[32];
+		memset(bankbuf, 0, sizeof(bankbuf));
+		gcn64lib_mempak_writeBlock(hdl, channel, 0x8000, bankbuf);
+	}
+
 	for (block = 0; block < total_size; block += 32)
 	{
 		unsigned int current_bank = block / MEMPAK_BANK_SIZE;
@@ -195,6 +218,13 @@ static int check_fill(rnt_hdl_t hdl, unsigned char channel, uiio *u, uint8_t v, 
 	u->cur_progress = 0;
 	u->max_progress = total_size - 32;
 	u->progressStart(u);
+
+	/* Ensure bank 0 is active before starting */
+	if (n_banks > 1) {
+		uint8_t bankbuf[32];
+		memset(bankbuf, 0, sizeof(bankbuf));
+		gcn64lib_mempak_writeBlock(hdl, channel, 0x8000, bankbuf);
+	}
 
 	for (block = 0; block < total_size; block += 32)
 	{
@@ -278,13 +308,13 @@ static int burstTest(rnt_hdl_t hdl, unsigned char channel, uiio *u, int n_cycles
 	return 0;
 }
 
-int mempak_stresstest(rnt_hdl_t hdl, int channel, int first_test, unsigned int pak_size)
+int mempak_stresstest(rnt_hdl_t hdl, int channel, int first_test, unsigned int pak_size, int noconfirm)
 {
 	uiio *u = getUIIO(NULL);
 	unsigned int total_size;
 	unsigned int n_banks;
 	int res;
-	int no_disconnect = 0;
+	int no_disconnect = noconfirm; /* --noconfirm skips hot-disconnect/reconnect tests */
 
 	/* Resolve size: 0 = auto-detect the number of banks on the hardware */
 	if (pak_size == 0) {
@@ -305,9 +335,11 @@ int mempak_stresstest(rnt_hdl_t hdl, int channel, int first_test, unsigned int p
 
 	u->multi_progress = 1;
 
-	if (UIIO_YES != u->ask(UIIO_NOYES, "This test will erase your memory pak. Are you sure?")) {
-		printf("Cancelled\n");
-		return -1;
+	if (!noconfirm) {
+		if (UIIO_YES != u->ask(UIIO_NOYES, "This test will erase your memory pak. Are you sure?")) {
+			printf("Cancelled\n");
+			return -1;
+		}
 	}
 
 	///////////////////////////////////////////

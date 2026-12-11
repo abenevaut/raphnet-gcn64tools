@@ -236,7 +236,7 @@ int mempak_exportNote(mempak_structure_t *mpk, int note_id, const char *dst_file
 	}
 
 	if (!note_header.valid) {
-		fprintf(stderr, "Invaid note\n");
+		fprintf(stderr, "Invalid note\n");
 		return -1;
 	}
 
@@ -357,13 +357,28 @@ mempak_structure_t *mempak_loadFromFile(const char *filename)
 	/* Raw binary images, as produced/consumed by N64 emulators
 	 * (Mupen64Plus, Project64/N-Rage, ares, RetroArch Mupen64Plus-Next,
 	 * simple64). Accept any multiple of MEMPAK_BANK_SIZE up to
-	 * MEMPAK_BANKS_MAX (1, 4, 16 or 32 banks, ie. 256 kb, 1 Mb, 4 Mb or
-	 * the theoretical 8 Mb maximum).
+	 * MEMPAK_BANKS_MAX (up to 62 banks, as allowed by the ares emulator).
 	 * The old 4-image MPK4 format corresponds to 4 banks. */
 	if (file_size > 0 && (file_size % MEMPAK_BANK_SIZE) == 0) {
 		unsigned int banks = (unsigned int)(file_size / MEMPAK_BANK_SIZE);
 		if (banks >= 1 && banks <= MEMPAK_BANKS_MAX) {
 			n_banks = banks;
+			/* The ares emulator identifies the pak size from the bank
+			 * count byte of the ID block (offset 0x20 + 0x1A) rather
+			 * than from the file size; standard paks carry 0x01 there.
+			 * Trust the header when it holds a plausible value. */
+			{
+				unsigned char hdr_banks;
+				fseek(fptr, 0x3A, SEEK_SET);
+				if (fread(&hdr_banks, 1, 1, fptr) == 1 &&
+				    hdr_banks >= 1 && hdr_banks <= MEMPAK_BANKS_MAX) {
+					if (hdr_banks != n_banks) {
+						printf("Header declares %u bank(s), file holds %u bank(s) - using header value (ares behaviour)\n",
+						       hdr_banks, n_banks);
+					}
+					n_banks = hdr_banks;
+				}
+			}
 			printf("MPK binary: %u bank(s)\n", n_banks);
 			if (banks == 1) {
 				mpk->file_format = MPK_FORMAT_MPK;
@@ -423,7 +438,22 @@ mempak_structure_t *mempak_loadFromFile(const char *filename)
 	}
 
 	fseek(fptr, offset, SEEK_SET);
-	fread(mpk->data, mpk->data_size, 1, fptr);
+	{
+		/* Tolerate files smaller than the declared size: ares grows the
+		 * image to the bank count declared in the header and zero-fills. */
+		size_t want = mpk->data_size;
+		long avail = file_size - offset;
+		if (avail >= 0 && (size_t)avail < want) {
+			want = (size_t)avail;
+		}
+		if (want > 0 && fread(mpk->data, 1, want, fptr) != want) {
+			fprintf(stderr, "Short read while loading mempak data\n");
+			fclose(fptr);
+			free(mpk->data);
+			free(mpk);
+			return NULL;
+		}
+	}
 	fclose(fptr);
 
 	return mpk;
