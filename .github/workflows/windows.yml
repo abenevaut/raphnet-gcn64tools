@@ -47,9 +47,10 @@ jobs:
     - name: Copy executables to the Windows side
       shell: pwsh
       run: |
-        $src = (wsl -d Debian-12 wslpath "$env:GITHUB_WORKSPACE") | Select-Object -First 1
         New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\windows-binaries" | Out-Null
-        wsl -d Debian-12 bash -c "cp ~/gcn64tools/src/*.exe '$src/windows-binaries/'"
+        # wsl.exe starts bash in the Windows working directory translated to
+        # the WSL mount point, so no path handling is needed here.
+        wsl -d Debian-12 bash -c 'cp ~/gcn64tools/src/*.exe "$(pwd)/windows-binaries/"'
         Get-ChildItem "$env:GITHUB_WORKSPACE\windows-binaries"
 
     - name: Smoke test the executables on Windows
